@@ -81,20 +81,36 @@ concurrency:
 
 `paths-ignore` 的判定粒度是**整个 push**：只有所有改动文件都匹配时才跳过。混提交（README + 代码）照常触发，这是符合预期的。
 
-## ccache 的现状
+## ccache：已放弃（留档）
 
-**ccache 目前没有被有效使用。** 四次尝试全部失败，记录如下，避免重复踩坑：
+**ccache 目前完全不参与编译，相关配置已从 `build.sh` 和 `build.yml` 中移除。** 编译约 378s 是全量编译的真实开销。
+
+四次尝试全部失败，记录下来是为了避免重复踩坑：
 
 | 尝试 | 做法 | 失败点 |
 | --- | --- | --- |
 | 1 | workflow 里给 cmake 传 `-DCMAKE_CXX_COMPILER_LAUNCHER=ccache` | 被 `build.sh` 内部的第二次 cmake 覆盖，从未生效 |
-| 2 | 把 launcher 挪进 `build.sh`（条件判断 `command -v ccache`） | `ccache: command not found` —— action 不装二进制 |
+| 2 | 把 launcher 挪进 `build.sh`（`command -v ccache` 判断） | `ccache: command not found` —— action 不装二进制 |
 | 3 | 在 setup-msys2 装 MSYS2 版 `ccache` | `Could not find compiler "D:\a\...\clang++.exe"` —— MSYS2 版处理不了反斜杠路径 |
-| 4 | 用 ccache-action 装的 Windows 原生 ccache，`cmd //c where ccache` 找到后加进 PATH | 见下方判定方法 |
+| 4 | 用 `cmd //c where ccache` 定位 Windows 版 ccache | `未找到 Windows 版 ccache` |
 
-**验证方法**：构建日志里应出现 `ccache: <路径> -> version x.y.z`，且 `=== ccache 统计 ===` 段落的 `Cache size (GB)` 应大于 0。若始终是 `0.0 / 3.0`，说明 launcher 没接上。
+### 如果以后想重启这件事
 
-`build.sh` 里的 launcher 是**条件式**的，找不到 ccache 就跳过，不会让构建失败。若最终确认 ccache 无法生效，可以直接删掉 `build.sh` 中那段 `ccache_args` 与 workflow 里的 `/proc` 采样、`ccache -s` 输出。
+第 4 次留下的线索最有价值：`hendrikmuhs/ccache-action` 的 `Post ccache` 步骤能用 **Git for Windows 的 sh** 成功执行 `ccache --set-config`，说明二进制**确实存在**，但只在该 sh 的 PATH 里，`cmd //c where` 找不到。
+
+下一步应该从 Git bash 内部定位：
+
+```bash
+"/c/Program Files/Git/bin/sh.exe" -lc 'command -v ccache'
+```
+
+拿到真实路径后，用 `cygpath -u` 转成 POSIX 路径加进 MSYS2 的 PATH。**不要装 MSYS2 版的 ccache** —— 它处理不了 CMake 传出来的 Windows 绝对路径。
+
+若继续尝试，务必保持优雅降级：找不到 ccache 时打印一行提示继续构建，不要让编译失败。第 3 次尝试就是把构建打挂的直接原因。
+
+### 判断是否生效
+
+若恢复配置，构建日志里应出现 `ccache: <路径> -> version x.y.z`，且 `ccache -s` 的 `Cache size (GB)` 大于 0。始终是 `0.0 / 3.0` 说明 launcher 没接上。
 
 ## 诊断套路
 
