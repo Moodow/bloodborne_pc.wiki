@@ -1,0 +1,113 @@
+# CI 设计说明
+
+**这一页比其他页都重要。** 下面每个设置看起来都有「更优」的写法，但其中至少三项改回去会直接让构建失败、或者变慢 200 秒以上。每条都附了实测数据。
+
+## 两个 workflow
+
+| 文件 | 触发 | 做什么 |
+| --- | --- | --- |
+| `build.yml` | push 到 `windows` / `ci/**` / `feat/**` / `fix/**` | 只编 `bb-probe.exe`，约 9 分钟，验证代码能编译 |
+| `release.yml` | 打 `windows-v*` tag | 编全部 4 个 exe + 跑 `package.sh`，出完整包与精简包 |
+
+## 非直觉设置逐条说明
+
+### `MSYS2_ROOT=/nonexistent-msys2`
+
+**必须保留。** 这是本仓库最关键的修复。
+
+`build.sh` 会 `source ./msys2-env.sh`，后者把 `$msys2_root/usr/bin` 插到 `PATH` 最前面。CI 上 `C:\msys64` 是 runner 镜像**预装的旧版 MSYS2**，而 `setup-msys2` 用 `release: true` 装的真工具链映射在 `/clang64`。结果 `cp` 解析到旧版二进制，与当前 bash 已映射的新版 `msys-2.0.dll` 不匹配，exec 失败，bash 报 **127**。
+
+指向不存在的路径可以让 `[[ -d ]]` 判假、跳过注入，改用 setup-msys2 已配好的工具链。
+
+**删掉这行的后果**：`build.sh` 会在最后的 `cp` 处静默失败，报 `exit code 127`，日志停在 `+ cp` 那一行，且**看不出任何错误原因**。排查这个症状曾耗费十几轮。
+
+### `ninja -j2`（不要改成 -j4）
+
+实测同一份代码：
+
+| 并行度 | 编译耗时 |
+| --- | --- |
+| `-j2` | **378s** |
+| `-j4` | 573s |
+
+runner 是 4 vCPU / 16 GB，但 4 vCPU 是 **2 物理核 + 超线程**。编译是 CPU 密集型负载，超线程争抢会让总时间反而增加约 50%。`nproc` 返回 4，照它设并行度是错的。
+
+### `update: true`（保留）
+
+| 配置 | setup-msys2 耗时 |
+| --- | --- |
+| 保留 `update: true` | **109s** |
+| 去掉 | 156s（缓存命中后仍是这个数） |
+
+去掉之后**无论如何都更慢**：缓存 key 包含该状态，改动会导致一次 cache miss（232s），之后也回不到 109s。此外不更新有 base 与包版本 ABI 错配的风险，而该症状正是上面那个 `cp` 返回 127。
+
+### `BB_GPU_TARGETS=bb-probe`
+
+Windows 上 `bbgpu` 是 STATIC，`bb-gpu-capabilities`、`bb-fg401-capabilities`、`bb-play` 这三个工具会**各自再静态链接一份完整副本**。CI 的 `collect-runtime.py` 只用 `bb-probe.exe`，编其余三个纯属浪费。
+
+这是本项目唯一被实测证明有效的性能优化：失败版约 10–13 分钟 → 8 分 45 秒。
+
+**注意**：`release.yml` **不能**设这个变量，`package.sh` 第 19 行硬性要求 4 个 exe 全部存在。
+
+### `PYTHONUTF8: "1"`
+
+MSYS2 的 Python 3.14 在 Windows 上默认按 **cp1252** 输出。`collect-runtime.py` 里有中文 `print`，会抛：
+
+```
+UnicodeEncodeError: 'charmap' codec can't encode characters
+```
+
+这个错误在编译失败时被 skip 掩盖，编译修好后才会暴露。
+
+### `tee` + `PIPESTATUS`
+
+```bash
+bash -x build.sh 2>&1 | tee build-trace.txt
+rc=${PIPESTATUS[0]}
+```
+
+**不要改回 `> build-trace.txt 2>&1`**。重定向到文件是全缓冲的，进程被硬杀时缓冲区里最后几十行会整体丢失，日志看起来"死在某行"，实际后面还有输出。
+
+`rc` 必须取 `PIPESTATUS[0]`，否则拿到的是 `tee` 的退出码，永远是 0。
+
+### `paths-ignore` 与 `concurrency`
+
+```yaml
+paths-ignore: ['**.md', 'docs/**']   # 纯文档改动不跑构建
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true            # 同分支连推自动取消上一轮
+```
+
+`paths-ignore` 的判定粒度是**整个 push**：只有所有改动文件都匹配时才跳过。混提交（README + 代码）照常触发，这是符合预期的。
+
+## ccache 的现状
+
+**ccache 目前没有被有效使用。** 四次尝试全部失败，记录如下，避免重复踩坑：
+
+| 尝试 | 做法 | 失败点 |
+| --- | --- | --- |
+| 1 | workflow 里给 cmake 传 `-DCMAKE_CXX_COMPILER_LAUNCHER=ccache` | 被 `build.sh` 内部的第二次 cmake 覆盖，从未生效 |
+| 2 | 把 launcher 挪进 `build.sh`（条件判断 `command -v ccache`） | `ccache: command not found` —— action 不装二进制 |
+| 3 | 在 setup-msys2 装 MSYS2 版 `ccache` | `Could not find compiler "D:\a\...\clang++.exe"` —— MSYS2 版处理不了反斜杠路径 |
+| 4 | 用 ccache-action 装的 Windows 原生 ccache，`cmd //c where ccache` 找到后加进 PATH | 见下方判定方法 |
+
+**验证方法**：构建日志里应出现 `ccache: <路径> -> version x.y.z`，且 `=== ccache 统计 ===` 段落的 `Cache size (GB)` 应大于 0。若始终是 `0.0 / 3.0`，说明 launcher 没接上。
+
+`build.sh` 里的 launcher 是**条件式**的，找不到 ccache 就跳过，不会让构建失败。若最终确认 ccache 无法生效，可以直接删掉 `build.sh` 中那段 `ccache_args` 与 workflow 里的 `/proc` 采样、`ccache -s` 输出。
+
+## 诊断套路
+
+排查 CI 时按这个顺序，能省很多时间：
+
+1. **先看是不是「进程被硬杀」** —— 特征：失败步骤内自己写的诊断代码从未执行。此时把诊断挪到独立的 `if: always()` 步骤
+2. **输出走 `tee`**，不要走文件重定向（理由见上）
+3. **对照实验** —— 同一个操作在「裸环境」和「改动后环境」各跑一次，比读代码快得多。`cp` 的根因就是这样定位的：裸环境成功 0.1s，`source msys2-env.sh` 之后 0.071s 返回 127
+4. **连续两轮推测落空就停手去搜** —— 关键词用「退出码 + 宿主环境 + 具体命令」，例如 `msys2 cp exit 127 github actions`。抽象描述搜不到东西
+5. **不要靠直觉调参数** —— 本项目三次「优化」全部是负收益：`-j4` 更慢、去掉 update 更慢、ccache 从未生效
+
+## 资源与上限
+
+- 实测 runner：**4 vCPU / 16 GB**，磁盘 220 GB
+- 早期注释写的「2 核 7 GB」是过时信息，据此设的 `-j2` 恰好是对的，但理由是错的
+- 失败时曾怀疑 OOM 和磁盘满，实测内存空闲 13 GB、磁盘占用 4.7/220 GB，**均不成立**
