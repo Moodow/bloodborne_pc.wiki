@@ -33,7 +33,14 @@ git push origin windows           # 普通推送，不受保护限制
 
 ## 预期冲突
 
-个人改动集中在 4 个文件：
+**先看这一条：`launcher/bbport_fork.py` 是分叉面唯一存放处，上游没有这个文件，merge 永远不冲突。**
+
+更新通道、`FORK_REV`、标签解析、版本比较、包名判断全在这个文件里；`launcher/bbport_launcher_win.py`
+里只剩几处单行调用点（`forked.RELEASES_*` 之类）。早先把这些写在启动器里时，上游每次发版提交
+（`Release: 1.9.9` 只改 `VERSION` 和它上面那行注释）都会和它冲突，而冲突解决成上游那一侧就等于
+通道静默退回官方仓库 —— 所以那份改动被搬进了新文件。
+
+其余个人改动集中在 4 个文件：
 
 | 文件 | 冲突频率 | 处理方式 |
 | --- | --- | --- |
@@ -41,6 +48,7 @@ git push origin windows           # 普通推送，不受保护限制
 | `build.sh` | 低 | 保留 `BB_GPU_TARGETS` 参数化与 `ccache_args` |
 | `README.md` | 中（上游常更新） | 采用个人版本，把上游新增的功能描述并入中文 |
 | `packaging/windows/package.sh` | 低 | 只差一行：多拷贝 `README.en.md` |
+| `launcher/bbport_launcher_win.py` | 低 | 只剩导入块末尾的三行别名与几处 `forked.*` 调用点；冲突时**保留本仓库的一侧** |
 
 新增文件不冲突：`.github/workflows/release.yml`、`README.en.md`。
 
@@ -60,7 +68,29 @@ push 到 `windows` 会自动触发构建验证。额外留意：
 
 - 上游是否新增了依赖包 —— 若 `build.sh` 或 `gpu/CMakeLists.txt` 引入了新的第三方库，`build.yml` 的 `install:` 列表要补对应的 MSYS2 包
 - 上游是否改了 `package.sh` 对 exe 的硬性要求（当前第 19 行要求 4 个 exe 齐全）
-- 上游是否改了 `launcher/bbport_launcher_win.py` 的 `VERSION`，有变化时记下来用于下个 tag 的命名
+- 上游是否改了 `launcher/bbport_launcher_win.py` 的 `VERSION`。**变了就把 `FORK_REV` 重置为 1** ——
+  上游版本号一变，本仓库的序号重新计数（`1.9.8.6-moodow.5` → `1.9.9-moodow.1`，比较键仍然递增），
+  标签写成 `windows-v<新版本>-moodow.1`。忘了改 `FORK_REV` 的话 `release.yml` 的校验会拦下来
+
+## 合并后必做
+
+```bash
+cd tests
+python -m unittest test_launcher_update test_launcher_news test_launcher_beta_channel
+```
+
+`test_launcher_update` 里的 `ForkChannelTests` 就是通道的看门测试（地址、包名、标签解析、版本排序、
+自身不提示、上游同版本不提示）。合并后这三条全绿，才说明「玩家点更新仍然装到本仓库的构建」。
+push 之后 `build.yml` 的「更新通道仍指向本仓库」还会在编译前再挡一次。
+
+## 上游自己修好这个 bug 之后
+
+若上游合并了 URL 兜底（或用了别的办法让中文补丁能联机），本仓库的 `src` 修复就多余了：
+
+1. `git revert <net 修复的 sha>`，用上游的实现（见上一节的「撤销自己的某个改动」）
+2. 更新通道这一步仍建议留着 —— 本仓库的构建和上游的构建不是同一个东西，混着更新会出别的问题；
+   若不打算继续分发，才把 `launcher/bbport_fork.py` 的 `REPOSITORY` 改回 `Supermedo/bloodborne_pc`、
+   `FORK_REV` 设为 `0`，退回跟随上游
 
 ## 判断偏离程度
 

@@ -12,13 +12,56 @@ git push origin windows-v1.9.8.6-moodow.1
 
 **版本号规则：跟随上游 + 后缀。** 上游当前版本号见 `launcher/bbport_launcher_win.py` 里的 `VERSION`，标签格式为 `windows-v<上游版本>-moodow.<序号>`。这样能一眼看出基于官方哪一版，跟进上游时排序也清晰。
 
-## 不要改的东西
+## 发版前必须改的一件事：`FORK_REV`
 
-**`launcher/bbport_launcher_win.py` 里的 `VERSION` 不要动。**
+两个版本常量，一改一不改，而且**放在两个文件里**：
 
-它参与 `scripts/package_files.py --write` 生成 `bbport-files.json`，而启动器靠这个文件判断玩家本地是哪个版本、从而决定能否增量更新。改了会让玩家旧包的升级判断出错。
+| 常量 | 位置 | 何时改 | 作用 |
+| --- | --- | --- | --- |
+| `VERSION` | `launcher/bbport_launcher_win.py` | **不要手动改**，跟随上游 | 上游版本号。写进 `bbport-files.json`（`scripts/package_files.py --write`），玩家端的混合版本检查靠它 |
+| `FORK_REV` | `launcher/bbport_fork.py` | **每次打标签都递增** | 本仓库在这一版上的第几次构建。启动器用它判断「我是不是比发行版新」 |
 
-个人版本标识只体现在 **tag 名**和 **Release 标题**上（`release.yml` 用 `github.ref_name` 自动带上）。
+分开是有意的：上游每次发版只改 `VERSION` 那一行，本仓库的东西全在 `bbport_fork.py` 里，**同步上游时
+不会撞在同一处**（详见 [Upstream](Upstream)）。
+
+启动器的比较键是 `own_version()` = `VERSION` 的数字 + `FORK_REV`。标签 `windows-v1.9.8.6-moodow.2` 解析成 `(1,9,8,6,2)`，与 `VERSION=1.9.8.6`、`FORK_REV=2` 的构建相等 —— 所以：
+
+- 忘了递增 `FORK_REV` → 自己的构建被自己提示更新，每次启动都弹
+- 忘了改标签序号 → 新构建永远不会被提示
+
+两个都记不住，就让 `release.yml` 来记：**编译前**有一道校验，标签后缀与 `VERSION` / `FORK_REV` 不一致直接失败，不会白跑四小时。
+
+```bash
+# 打标签前的完整动作
+sed -i "s/^FORK_REV = .*/FORK_REV = 3/" launcher/bbport_fork.py
+git commit -am "发布: FORK_REV 3"
+git tag windows-v1.9.8.6-moodow.3 && git push origin windows-v1.9.8.6-moodow.3
+```
+
+`build.yml` 每次 push 也会查一遍通道（文件在、`REPOSITORY` 是本仓库、`FORK_REV ≥ 1`、启动器仍
+`import bbport_fork`、启动器里没有 `Supermedo/bloodborne_pc`），合并上游时把冲突解决成上游那一侧，
+会在编译前失败。
+
+界面上的 `BUILD_TEXT`（侧栏署名、状态行、帮助页 Launcher）会自动带上 `-moodow.<FORK_REV>`，玩家截图就能看出是第几次构建。
+
+## 更新通道
+
+本仓库是**独立分发**：启动器的 `RELEASES_API` / `RELEASES_PAGE` / `RELEASES_LIST_API` 全部指向
+`Moodow/bloodborne_pc`，`game_zip()` 认 `bbport-windows.zip` 这个名字（本仓库的 release 还带
+`bb-probe-only.zip`，只靠「唯一的非源码 zip」规则会判为不确定而不提示）。
+
+含义有三条：
+
+1. **玩家点「更新」装到的是本仓库的构建**，不会回到官方版，联机修复不会被覆盖
+2. **上游发版不会自动送到玩家手上** —— 必须同步上游、递增 `FORK_REV`、打标签，才有下一次更新
+3. **装着上游启动器的旧安装不会自己切过来**：它的更新检查写死上游。需要对玩家手动解压一次本仓库的
+   完整包（解包后把 `bbport-windows\` 里的内容覆盖到安装目录；`user\`、`out\`、`bbport.ini`
+   不在包里，不会被覆盖）
+
+## 不要动 `game_zip()` 的包名判断
+
+`GAME_PACKAGES = ('bloodborne-windows.zip', 'bbport-windows.zip')`，上游的名字在前。上游的包名仍然
+保留在列表里，是为了让上游自己的构建也能读这份代码；顺序决定了同一个 release 里两者都有时取上游的。
 
 ## 完整包是怎么打出来的
 

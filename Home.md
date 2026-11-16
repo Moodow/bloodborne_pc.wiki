@@ -21,6 +21,10 @@
 | `ci/build` | 历史遗留的临时测试分支，已合并 | 无 |
 | 其余 9 个 | 从上游 fork 时继承（`release-*`、`pr-*`、`beta-*` 等） | 无 |
 
+**分发模型**：本仓库是独立分发。启动器的更新检查指向本仓库，玩家点「更新」装到的是这里发布的
+构建（详见 [Release](Release) 的「更新通道」）。因此上游发版不会自动到玩家手上，必须走一次
+「同步上游 → 递增 `FORK_REV` → 打标签」。
+
 **关键区分**：本仓库的 `windows` **不是上游的镜像**。它和上游分支同名，但已包含个人提交。这是为了让访客打开仓库就能看到中文 README 和 Releases，代价是不能用「跟随上游」的快捷操作，详见 [Upstream](Upstream)。
 
 ## 防止个人提交被覆盖
@@ -50,9 +54,10 @@ bash build.sh
 # 打完整包（需要 Windows 原生 Python 3.14）
 bash packaging/windows/package.sh --zip-only
 
-# 发版
-git tag windows-v1.9.8.6-moodow.1
-git push origin windows-v1.9.8.6-moodow.1
+# 发版（先递增 launcher/bbport_fork.py 的 FORK_REV，与标签序号一致，
+#       否则 release.yml 的校验会直接失败）
+git tag windows-v1.9.8.6-moodow.N
+git push origin windows-v1.9.8.6-moodow.N
 ```
 
 ## 页面索引
