@@ -2,16 +2,19 @@
 
 上游仓库：`https://github.com/Supermedo/bloodborne_pc`，分支 `windows`。
 
-## 不要用 gh repo sync
+## 先看这一节：会丢掉个人提交的操作
 
-```bash
-# 危险，不要用
-gh repo sync Moodow/bloodborne_pc -b windows
-```
+本仓库的 `windows` **不是上游镜像**，它含 11+ 个个人提交。以下操作会覆盖它们：
 
-`gh repo sync` 的设计前提是「本地没有独立提交」：它默认走 force 推送，会**直接覆盖掉本仓库的 11 个个人提交**；即使关掉 force 也只能 fast-forward，而带着个人提交时必然失败。
+| 操作 | 位置 | 后果 |
+| --- | --- | --- |
+| **"Discard N commits"** | 仓库首页的 **Sync fork** 按钮下拉 | 丢弃全部个人提交，`windows` 回到上游状态 |
+| **"Update branch"**（有分歧时） | 同上 | 只能 fast-forward，有分歧时该操作不可用；若被强制走则等同覆盖 |
+| `gh repo sync Moodow/bloodborne_pc -b windows` | 命令行 | 默认 force 推送，结果同上 |
+| `git push --force` / `-f` | 命令行 | 覆盖远端历史 |
+| rebase 后强推 | 命令行 | 重写历史，已发布的 tag 与远端脱节 |
 
-本仓库的 `windows` 是**发布主线**，已经偏离上游，同步必须用 merge。
+**`windows` 已启用分支保护**（禁止 force push、禁止删除、管理员同样受限），上述操作会被 GitHub 拒绝。如果网页上点了 "Discard commits" 报错，那不是故障，是保护生效。
 
 ## 正确流程
 
@@ -21,24 +24,27 @@ git fetch upstream
 
 git checkout windows
 git merge upstream/windows        # 必须是 merge，不能 rebase
+git push origin windows           # 普通推送，不受保护限制
 ```
 
-用 merge 而不是 rebase，是因为这里的分支已经推送过、且在 GitHub 上作为默认分支。rebase 会重写历史，导致所有已经打过的 tag 与远端分支脱节。
+用 merge 而不是 rebase：这个分支已经推送过，且是 GitHub 上的默认分支。rebase 会重写历史，导致已发布的 tag 与远端分支脱节。
+
+**不要用 `gh repo sync`。** 它的设计前提是「fork 没有独立提交」，只适合纯跟随场景。本仓库已经偏离上游，这条命令要么失败，要么覆盖。
 
 ## 预期冲突
 
-个人改动集中的 4 个文件会产生冲突：
+个人改动集中在 4 个文件：
 
 | 文件 | 冲突频率 | 处理方式 |
 | --- | --- | --- |
-| `.github/workflows/build.yml` | 低（上游很少改 CI） | 保留个人改动中的关键设置，见 [CI](CI) |
+| `.github/workflows/build.yml` | 低（上游很少改 CI） | 保留个人设置，逐条对照 [CI](CI)，不要整段采用上游版本 |
 | `build.sh` | 低 | 保留 `BB_GPU_TARGETS` 参数化与 `ccache_args` |
-| `README.md` | 中（上游常更新） | 直接采用个人版本，把上游新增的功能描述并入 |
+| `README.md` | 中（上游常更新） | 采用个人版本，把上游新增的功能描述并入中文 |
 | `packaging/windows/package.sh` | 低 | 只差一行：多拷贝 `README.en.md` |
 
 新增文件不冲突：`.github/workflows/release.yml`、`README.en.md`。
 
-`README.en.md` 是英文版，内容与上游 README 高度重合。如果上游 README 有重要更新，需要同步翻译到中文 `README.md` 和 `README.en.md` 两处。
+`README.en.md` 与上游 README 高度重合。上游 README 更新时，中文版和英文版**两处**都要同步，否则会出现「英文版比中文版新」的不一致。
 
 ## 减少重复劳动
 
@@ -46,17 +52,15 @@ git merge upstream/windows        # 必须是 merge，不能 rebase
 git config --global rerere.enabled true
 ```
 
-开启后 git 会记住每次冲突的解法，下次遇到同样的冲突自动套用。对「每次同步都在同几个位置冲突」的场景很有效。
+git 会记住每次冲突的解法，下次同样的冲突自动套用。对「每次同步都在同几个位置冲突」很有效。
 
 ## 合并后
 
-同步完建议跑一次构建验证（push 到 `windows` 会自动触发）：
+push 到 `windows` 会自动触发构建验证。额外留意：
 
-```bash
-git push origin windows
-```
-
-特别留意上游是否新增了依赖包 —— 如果 `build.sh` 或 `gpu/CMakeLists.txt` 引入了新的第三方库，`build.yml` 的 `install:` 列表需要补上对应的 MSYS2 包。
+- 上游是否新增了依赖包 —— 若 `build.sh` 或 `gpu/CMakeLists.txt` 引入了新的第三方库，`build.yml` 的 `install:` 列表要补对应的 MSYS2 包
+- 上游是否改了 `package.sh` 对 exe 的硬性要求（当前第 19 行要求 4 个 exe 齐全）
+- 上游是否改了 `launcher/bbport_launcher_win.py` 的 `VERSION`，有变化时记下来用于下个 tag 的命名
 
 ## 判断偏离程度
 
@@ -65,4 +69,4 @@ gh api "repos/Moodow/bloodborne_pc/compare/Supermedo:windows...Moodow:windows" \
   --jq '"ahead=\(.ahead_by) behind=\(.behind_by)"'
 ```
 
-`behind` 是落后上游的提交数。若 `behind` 很大，说明该同步了。
+`behind` 是落后上游的提交数，数值大说明该同步了。`ahead` 是个人提交数，应稳定在 11 左右 —— 若突然变大，检查是否误合入了上游分支的重复提交。

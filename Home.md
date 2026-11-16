@@ -13,13 +13,33 @@
 
 ## 分支模型
 
-| 分支 | 用途 |
-| --- | --- |
-| `windows` | **默认分支，也是发布主线。** 含全部个人改动 |
-| `feat/*` `fix/*` | 从 `windows` 切出，改完合回 |
-| `ci/*` | 历史遗留的临时测试分支，可删 |
+| 分支 | 用途 | 保护 |
+| --- | --- | --- |
+| `windows` | **默认分支，也是发布主线。** 含全部个人改动 | 已启用（禁 force push / 禁删除） |
+| `feat/*` `fix/*` | 从 `windows` 切出，改完合回 | 无 |
+| `net/ss-info-fallback` | net 修复的开发分支，已合并 | 无 |
+| `ci/build` | 历史遗留的临时测试分支，已合并 | 无 |
+| 其余 9 个 | 从上游 fork 时继承（`release-*`、`pr-*`、`beta-*` 等） | 无 |
 
-`windows` 同时是 upstream 的分支名，容易混淆：**本仓库的 `windows` 已包含个人提交，不是上游镜像。**
+**关键区分**：本仓库的 `windows` **不是上游的镜像**。它和上游分支同名，但已包含个人提交。这是为了让访客打开仓库就能看到中文 README 和 Releases，代价是不能用「跟随上游」的快捷操作，详见 [Upstream](Upstream)。
+
+## 防止个人提交被覆盖
+
+`windows` 分支已启用保护规则，以下操作会被 GitHub 拒绝：
+
+```json
+{ "allow_force_pushes": false, "allow_deletions": false, "enforce_admins": true }
+```
+
+`enforce_admins` 是开启的 —— 管理员（也就是仓库所有者）同样受限。理由很简单：误操作不区分身份，护栏拦所有人才有意义。
+
+**如果确实需要强制重写**（例如误提交了敏感信息）：
+
+1. 仓库 **Settings → Branches** → 编辑 `windows` 规则 → 临时允许 force push
+2. 执行操作
+3. **立即改回**
+
+不要长期留着这个口子。
 
 ## 常用命令
 
@@ -40,8 +60,10 @@ git push origin windows-v1.9.8.6-moodow.1
 - **[Environment](Environment)** —— 换机器要配什么：网络、凭据、工具链
 - **[CI](CI)** —— 每个反直觉设置的由来，以及改错的后果
 - **[Release](Release)** —— 发版流程与产物构成
-- **[Upstream](Upstream)** —— 同步上游与冲突处理
+- **[Upstream](Upstream)** —— 同步上游、冲突处理、危险操作清单
 
 ## 维护原则
 
 **改动 CI 前先读 [CI](CI) 页。** 那里每个设置都记录了实测数据和失败教训 —— 其中至少三项（`-j2`、`update: true`、`MSYS2_ROOT`）看起来像可以「优化」的地方，实际改回去会直接让构建失败或变慢。
+
+**动 `windows` 前先读 [Upstream](Upstream) 页。** 有四个操作会丢掉全部个人提交，其中两个就在网页上、一键可点。
