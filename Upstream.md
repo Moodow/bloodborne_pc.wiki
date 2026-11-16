@@ -70,3 +70,54 @@ gh api "repos/Moodow/bloodborne_pc/compare/Supermedo:windows...Moodow:windows" \
 ```
 
 `behind` 是落后上游的提交数，数值大说明该同步了。`ahead` 是个人提交数，应稳定在 11 左右 —— 若突然变大，检查是否误合入了上游分支的重复提交。
+
+## 撤销自己的某个改动
+
+当上游后来也修了同样的问题，想放弃自己的实现、采用上游的。
+
+### 首选：revert（不重写历史）
+
+```bash
+git checkout windows
+git revert <sha>
+# 提交信息写清楚原因，例如：
+# Revert net 修复：上游 v1.9.8.x 已修复同一问题
+git push origin windows
+```
+
+优点：
+
+- **不需要 force push**，因此不受分支保护限制
+- **已发布的 tag 不受影响** —— tag 仍指向旧 commit，历史没变
+- 语义清晰，后来者一看提交信息就知道为什么撤
+
+### 不推荐：rebase 删除提交
+
+```bash
+git rebase -i <base>          # drop 掉对应那行
+git push --force-with-lease   # 会被分支保护拒绝
+```
+
+两个代价：必须临时解除保护；重写历史会让已打的 tag 与分支脱节，以后对着 tag 排查会对不上。唯一收益是「历史看起来像没改过」，不值得。
+
+### 如果改动与上游撞在同一处且尚未 merge
+
+等合并时让上游覆盖：
+
+```bash
+git merge upstream/windows
+git checkout --theirs path/to/the/file   # 冲突时采用上游版本
+git add path/to/the/file
+```
+
+**注意**：如果上游改的是另一个文件（你在 A 文件修的，上游在 B 文件修的），merge 不会冲突，你的改动会保留，这时仍需 revert。
+
+### 选择依据
+
+| 目标 | 做法 |
+| --- | --- |
+| 只要功能回到上游行为 | `revert` |
+| 历史也必须干净 | `rebase` + 临时解除保护 |
+| 撞在同一处且还没 merge | 等 merge，冲突选 `--theirs` |
+
+`revert` 若报冲突，说明该提交之后又有提交动过同一区域，手工解即可，原则是「最终状态 = 上游的实现」。
