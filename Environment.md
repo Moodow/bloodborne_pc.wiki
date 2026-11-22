@@ -78,6 +78,11 @@ type -a cp
 
 CI 用 `actions/setup-python@v5` 装 3.14，再通过 `WINPYTHON` 环境变量传入。本地可用 `WINPYTHON=C:\path\to\python.exe` 指定。
 
+**另需一个带 tkinter 的 Python（3.12 即可，不必 3.14）**：提交前的启动器检查（`tools/check_launcher.py`）
+要开 Tk 窗口，MSYS2 自带的 Python 和「WindowsApps」里的那个都没有 tkinter。本机是
+`%LOCALAPPDATA%\Programs\Python\Python312\python.exe`；钩子会自己在 PATH 里找，找不到就设
+`BBPORT_PYTHON` 指过去。同一个解释器也可以用来把「操作」页从源码渲染出来看版式（改 UI 后必做）。
+
 ## 5. 快速自检
 
 ```bash
@@ -85,4 +90,7 @@ gh auth status                                  # 应显示 Logged in，且 scop
 type -a cp                                      # 首项应为 /usr/bin/cp
 command -v clang cmake ninja pkg-config          # 四个都应有输出
 python -c "import sys; print(sys.version_info[:2])"   # 发版机器上应为 (3, 14)
+git config core.hooksPath                       # 应为 .githooks（提交闸门，每个 clone 设一次）
+python -c "import tkinter"                      # 启动器检查要它；报错就换解释器
 ```
+

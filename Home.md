@@ -6,10 +6,14 @@
 
 [Supermedo/bloodborne_pc](https://github.com/Supermedo/bloodborne_pc) 的个人 fork。bloodborne_pc 把 PS4 版 Bloodborne 的 x86-64 代码原生运行在 Windows 10/11 上，图形翻译为 Vulkan。
 
-**与上游的差异只有两类**，功能层面的一切都来自上游：
+**与上游的差异只有三类**，功能层面的一切都来自上游：
 
 1. **一个代码修复** —— `net: substitute the EU server info URL when the game's URL has no scheme`。中文文本只能通过 Unlock Game Region 补丁获得，而该补丁把游戏 region 改为 5，越过四条目服务器 URL 表后取到空字符串，`sceHttpCreateConnectionWithURL` 收到空 URL 被拒，联机永远无法启动。修复方式是在 URL 不带 scheme 时回退到 EU 端点，可用 `BB_SERVER_INFO_URL` 覆盖、设为 `0` 关闭。
 2. **CI / 发版流水线** —— 上游的 CI 在本环境跑不通，重建为「push 快速验证 + tag 自动出双包」。
+3. **两处输入改进**（尚未进上游）—— 地牢铭文输入框从剪贴板预填（`ime_clipboard`），以及游戏内输入框的 Ctrl+V 粘贴（已提上游 PR #180）。
+
+启动器的简体中文等 13 种语言翻译**来自上游**，不是本仓库加的；本仓库只维护上面三项，
+外加「改启动器必须过 644 项检查」的本地提交钩子（`.githooks/pre-commit`，见 [CI](CI#提交闸门启动器检查本地钩子)）。
 
 ## 分支模型
 

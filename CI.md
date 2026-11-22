@@ -112,6 +112,31 @@ concurrency:
 
 若恢复配置，构建日志里应出现 `ccache: <路径> -> version x.y.z`，且 `ccache -s` 的 `Cache size (GB)` 大于 0。始终是 `0.0 / 3.0` 说明 launcher 没接上。
 
+## 提交闸门：启动器检查（本地钩子）
+
+改 `launcher/` 的提交必须先过 `tools/check_launcher.py --quick`：**644 项，130–160 秒，不开窗口**。
+钩子随仓库走（`.githooks/pre-commit`），每个 clone 启用一次：
+
+```bash
+git config core.hooksPath .githooks
+```
+
+**为什么做成硬闸**：2026-11-22 的「剪贴板填充」开关就是这么漏出去的 —— 标签只写了英文和俄语，
+其余 11 种语言的界面显示英文；版式也和同页其它行不同（开关横跨两列、说明缩进落在两列之间）。
+`tests/test_launcher_translations.py::test_every_text_is_translated_everywhere` 本来会当场失败
+（它用 AST 扫 `launcher/bbport_*.py` 里所有 `_('…')` 再逐语言查表），但当时没人跑。
+
+- **触发条件**：暂存区包含 `launcher/*` 或 `tools/check_launcher.py`。文档、CI 配置的提交不受影响
+- **找不到 Python**：钩子需要带 tkinter 的解释器，可用 `BBPORT_PYTHON=/path/to/python.exe` 指定。
+  本机是 `%LOCALAPPDATA%\Programs\Python\Python312\python.exe` —— 默认 `python` 没有 tkinter，
+  会直接报 `no Python with tkinter found`
+- **`--no-verify` 能绕**，但仅限确实不改变检查对象的提交，理由写进提交信息
+- `core.hooksPath` 是**本地**配置：新 clone、换机器都要重设一次（钩子文件本身跟着仓库走，
+  所以别人 clone 后设一行就生效）
+
+跑一遍的意义不只是那 644 项：`test_launcher_completeness` 还会查「每个页面在两种视图下都能打开」
+「只写不读/只读不写的属性」这类启动器特有的结构错误，这些在 CI 里没人替你看。
+
 ## 诊断套路
 
 排查 CI 时按这个顺序，能省很多时间：

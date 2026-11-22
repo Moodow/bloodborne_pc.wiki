@@ -33,16 +33,37 @@ git push origin windows-v1.9.8.6-moodow.1
 
 ```bash
 # 打标签前的完整动作
-sed -i "s/^FORK_REV = .*/FORK_REV = 3/" launcher/bbport_fork.py
-git commit -am "发布: FORK_REV 3"
-git tag windows-v1.9.8.6-moodow.3 && git push origin windows-v1.9.8.6-moodow.3
+sed -i "s/^FORK_REV = .*/FORK_REV = 4/" launcher/bbport_fork.py
+git commit -am "release: FORK_REV 4 for windows-v1.9.8.6-moodow.4"   # 钩子会先跑 644 项启动器检查
+git tag -a windows-v1.9.8.6-moodow.4 -F notes.md
+git push https://github.com/Moodow/bloodborne_pc.git windows windows-v1.9.8.6-moodow.4
 ```
+
+这次提交只要碰到 `launcher/`，`.githooks/pre-commit` 会先跑 `tools/check_launcher.py --quick`
+（644 项 / 约 2 分钟），失败就提交不了，详见 [CI](CI#提交闸门启动器检查本地钩子)。
+推 GitHub 时可能打印 `unable to write credential store: Permission denied`，**无害**，是 git 想把凭据
+存回磁盘被系统拒绝，push 已经成功。
 
 `build.yml` 每次 push 也会查一遍通道（文件在、`REPOSITORY` 是本仓库、`FORK_REV ≥ 1`、启动器仍
 `import bbport_fork`、启动器里没有 `Supermedo/bloodborne_pc`），合并上游时把冲突解决成上游那一侧，
 会在编译前失败。
 
 界面上的 `BUILD_TEXT`（侧栏署名、状态行、帮助页 Launcher）会自动带上 `-moodow.<FORK_REV>`，玩家截图就能看出是第几次构建。
+
+## 发布页的正文来自标签说明
+
+`release.yml` 用 `git tag -l --format='%(contents)' <tag>` 取标签的 **annotated message**，拼上文件表
+写成 release body。**标签没有说明，发布页就只剩一张文件表** —— 玩家无从判断这一版要不要下载。
+所以标签一律 `git tag -a`，多行中文写进文件用 `-F` 传，不要塞 `-m`。
+
+写什么：
+
+- 这一版新增/修好了什么（玩家看得懂的说法，不要贴提交标题）
+- 要不要重新下载：只改启动器就说清「本版只动启动器，用完整包里的 `Bloodborne.exe` 覆盖即可」
+- 注意事项：需要重开游戏、存档兼容性、已知问题
+
+漏写只能手工补：`GH_TOKEN=<Moodow 的 token> gh release edit <tag> --notes-file notes.md`
+（用默认的 `slacker-pro` 身份会 404）。
 
 ## 更新通道
 
